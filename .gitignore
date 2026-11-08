@@ -1,8 +1,27 @@
 # Python
 backend/venv/
+backend/.venv/
+backend/.uv-cache/
 __pycache__/
 *.pyc
 .env
+.env.*
+!.env.example
+
+# Local persistence and runtime artifacts
+backend/data/
+*.sqlite3
+*.db
+__pycache__/
+*.py[cod]
+.pytest_cache/
+coverage/
+frontend/coverage/
+frontend/.jest-cache/
+
+# Build output
+build/
+dist/
 
 # Node
 frontend/node_modules/

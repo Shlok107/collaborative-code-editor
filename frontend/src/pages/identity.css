@@ -1,0 +1,4 @@
+.avatar[class*="identity-"] {
+  color: var(--cursor-color);
+  background: color-mix(in srgb, var(--cursor-color) 22%, #171d19);
+}
