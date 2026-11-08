@@ -1,6 +1,5 @@
 # Syncraft
 
-**Code together. Build better.**
 
 Syncraft is a browser-based collaborative code editor for small group programming sessions. Participants create or join a room, work in a shared multi-file workspace, see one another's presence and cursors, chat, save file versions, and run Python or C++ projects in Docker.
 
