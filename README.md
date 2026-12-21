@@ -244,6 +244,29 @@ npm run build
 
 The current frontend tests cover the room entry screen and a mocked editor interaction flow, including file events and chat collapse/expand with Monaco layout calls. They are not browser-based end-to-end tests. Two-browser manual testing is still appropriate for real concurrent editing and cursor behavior.
 
+## Performance
+
+`backend/benchmarks/ws_load.py` opens real WebSocket connections to a running backend, puts them all in one room, and measures how long a file edit takes to reach every other participant. Each edit sends a 3 KB file, as the editor does on every keystroke. All clients run in one process, so send and receive times come from the same clock.
+
+| Scenario | Before (p50 / p95) | After (p50 / p95) | Change in median |
+|---|---|---|---|
+| 2 users, one typing at 20 edits/s | 3.3 / 3.9 ms | 1.8 / 2.3 ms | 46% faster |
+| 10 users, one typing | 3.7 / 4.5 ms | 2.5 / 3.1 ms | 32% faster |
+| 50 users, one typing | 5.5 / 8.6 ms | 4.3 / 6.4 ms | 23% faster |
+| 10 users, all typing at 5 edits/s | 11.4 / 15.1 ms | 5.1 / 8.1 ms | 2.2× faster |
+
+No edit was lost or late in any run (18,100 deliveries per run). Each configuration was run twice and the repeat runs agreed within about 10%.
+
+**What changed:** every incoming edit used to open a SQLite connection and read the whole file row just to check that the file still existed. The backend now keeps the set of file ids for each room in memory. The set is loaded once and dropped whenever a file is created or deleted, the only operations that change it. With everyone typing, those lookups queued behind each other in the thread pool, which is why that scenario improved most. `tests/test_files.py` checks that edits to newly created and deleted files are still accepted and rejected correctly.
+
+**Tried and rejected:** sending each broadcast to all participants at once with `asyncio.gather` instead of one after another. Latency did not improve, including with a client that never reads its messages, because each send only copies the message into the operating system's socket buffer and does not wait for the other side to read it.
+
+Run it from `backend/` while the backend is running:
+
+```bash
+python -m benchmarks.ws_load --users 10 --scenario one-typist   # also: all-typing, slow-client; --file-kb N
+```
+
 ## Known limitations
 
 - Overlapping edits to one file use full-document last-write-wins updates; OT/CRDT conflict resolution is not implemented.
