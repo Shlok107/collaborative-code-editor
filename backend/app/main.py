@@ -151,6 +151,20 @@ async def get_files(room_id: str) -> list[dict[str, str]]:
     return await asyncio.to_thread(database.list_files, room_id)
 
 
+# File ids per room, so a keystroke does not open a SQLite connection just to check that
+# its file still exists. Loaded on first use and dropped whenever a file is created or
+# deleted (the only operations that change the set). Single-process, like room membership.
+_room_file_ids: dict[str, set[str]] = {}
+
+
+async def file_in_room(room_id: str, file_id: str) -> bool:
+    ids = _room_file_ids.get(room_id)
+    if ids is None:
+        ids = {item["id"] for item in await asyncio.to_thread(database.list_files, room_id)}
+        _room_file_ids[room_id] = ids
+    return file_id in ids
+
+
 @app.post("/api/rooms/{room_id}/files", status_code=201)
 async def create_file(room_id: str, payload: FileRequest) -> dict[str, str]:
     require_room_id(room_id)
@@ -163,6 +177,7 @@ async def create_file(room_id: str, payload: FileRequest) -> dict[str, str]:
         if "UNIQUE constraint failed" in str(exc):
             raise HTTPException(status_code=409, detail="A file with that name already exists.") from exc
         raise
+    _room_file_ids.pop(room_id, None)
     await manager.broadcast({"type": "file_create", "file": item}, room_id)
     return item
 
@@ -188,6 +203,7 @@ async def delete_file(room_id: str, file_id: str) -> None:
     require_room_id(room_id)
     if not await asyncio.to_thread(database.delete_file, room_id, file_id):
         raise HTTPException(status_code=404, detail="File not found")
+    _room_file_ids.pop(room_id, None)
     await manager.broadcast({"type": "file_delete", "fileId": file_id}, room_id)
 
 
@@ -389,8 +405,7 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str) -> None:
                 if not isinstance(file_id, str) or not isinstance(contents, str) or len(contents) > 200_000:
                     await websocket.send_json({"type": "error", "message": "File update is invalid or too large"})
                     continue
-                file = await asyncio.to_thread(database.get_file, room_id, file_id)
-                if not file:
+                if not await file_in_room(room_id, file_id):
                     await websocket.send_json({"type": "error", "message": "File no longer exists"})
                     continue
                 await document_saver(websocket).schedule_file(room_id, file_id, contents)

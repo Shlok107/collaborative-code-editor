@@ -153,3 +153,32 @@ def test_file_versions_restore_and_zip_export(tmp_path, monkeypatch):
             assert archive.read("main.cpp").startswith(b"#include")
         database.create_file("zip-room", "../outside.py", "python")
         assert client.get("/api/rooms/zip-room/download.zip").status_code == 400
+
+
+def test_file_edits_follow_creates_and_deletes_after_the_file_list_is_cached(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "cache.sqlite3"))
+    with TestClient(app) as client:
+        create_room(client, "cache-room")
+        main_id = client.get("/api/rooms/cache-room/files").json()[0]["id"]
+        with client.websocket_connect("/ws/cache-room?clientId=client-a&username=Alex",
+                                      headers={"origin": "http://localhost:3000"}) as websocket:
+            for _ in range(3):
+                websocket.receive_json()
+
+            def next_error_after(message):
+                # An unsupported message always gets a reply, so the first error shows
+                # whether the edit before it was rejected.
+                websocket.send_json(message)
+                websocket.send_json({"type": "probe"})
+                return websocket.receive_json()["message"]
+
+            assert next_error_after({"type": "file_content", "fileId": main_id, "contents": "a = 1"}) \
+                == "Unsupported message type"  # loads the room's file list
+            created = client.post("/api/rooms/cache-room/files", json={"filename": "new.py"}).json()
+            websocket.receive_json()  # file_create
+            assert next_error_after({"type": "file_content", "fileId": created["id"], "contents": "b = 2"}) \
+                == "Unsupported message type"
+            assert client.delete(f"/api/rooms/cache-room/files/{created['id']}").status_code == 204
+            websocket.receive_json()  # file_delete
+            assert next_error_after({"type": "file_content", "fileId": created["id"], "contents": "c = 3"}) \
+                == "File no longer exists"
